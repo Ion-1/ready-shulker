@@ -8,6 +8,7 @@ import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.MenuConstructor;
 import org.jspecify.annotations.NonNull;
 
@@ -36,7 +37,7 @@ public final class QueuedMenuProvider implements MenuProvider {
             // Avoid a client close-screen roundtrip when swapping between our shulker menus.
             // closeContainer() sends ClientboundContainerClosePacket, which makes the client
             // briefly leave GUI mode and recenter the mouse cursor before the next screen opens.
-            if (queued.player().containerMenu instanceof ShulkerStackBackedContainerMenu) {
+            if (queued.player().containerMenu instanceof ShulkerStackBackedContainerMenu || queued.player().containerMenu instanceof ChestMenu) {
                 queued.player().doCloseContainer();
             }
             queued.player().openMenu(queued.provider());

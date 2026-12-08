@@ -1,9 +1,11 @@
 # Ready Shulker
 
-Right-click a shulker box to:
+Right-click a shulker box item to either:
 1. Open it without placing it down
 2. Insert the item you are carrying in your cursor
 
-Only required server-side (works in single-player).
+even if it is in an e-/chest!
+even if someone else has it open in multiplayer!
 
-New with 26.3: Open a shulker in a chest, whilst your friend spectates you stealing their items from that shulker (or maybe they are stealing as well...)!
+Only required **server-side** (works in single-player).
+Doesn't work with creative tho :(
