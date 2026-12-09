@@ -1,7 +1,7 @@
 {
   "required": true,
   "package": "net.ion1.readyshulker.mixin",
-  "compatibilityLevel": "JAVA_25",
+  "compatibilityLevel": "${java}",
   "mixins": [
     "ChestMenuMixin",
     "ChestOpenerMixin",

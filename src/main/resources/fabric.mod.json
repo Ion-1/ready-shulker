@@ -1,9 +1,9 @@
 {
 	"schemaVersion": 1,
-	"id": "ready-shulker",
+	"id": "${id}",
 	"version": "${version}",
-	"name": "Ready Shulker",
-	"description": "Readily access your shulkers from your inventory via right-click",
+	"name": "${name}",
+	"description": "Readily access your shulkers from your inventory via right-click.",
 	"authors": [
 		"Ion-1"
 	],
@@ -24,9 +24,7 @@
 		"ready-shulker.mixins.json"
 	],
 	"depends": {
-		"fabricloader": ">=0.20.1",
-		"minecraft": "~26.4",
-		"java": ">=25",
-		"fabric-api": "*"
+		"fabricloader": ">=${loader}",
+		"minecraft": "${minecraft}"
 	}
 }

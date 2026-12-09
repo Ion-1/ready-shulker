@@ -12,21 +12,35 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      - name: checkout repository
+      - name: Checkout repository
         uses: actions/checkout@v6
-      - name: validate gradle wrapper
+
+      - name: Validate Gradle wrapper
         uses: gradle/actions/wrapper-validation@v6
-      - name: setup jdk
+
+      - name: Set up JDK
         uses: actions/setup-java@v5
         with:
-          java-version: '25'
-          distribution: 'microsoft'
-      - name: make gradle wrapper executable
+          java-version: "25"
+          distribution: microsoft
+
+      - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
-      - name: build
-        run: ./gradlew build
-      - name: capture build artifacts
+
+      - name: Build and collect all Stonecutter versions
+        run: ./gradlew buildAndCollect
+
+      - name: Read mod version
+        id: mod
+        shell: bash
+        run: |
+          VERSION="$(python3 -c 'import tomllib; from pathlib import Path; print(tomllib.loads(Path("stonecutter.properties.toml").read_text())["mod"]["version"])')"
+          test -n "$VERSION" || { echo "Could not read mod.version from stonecutter.properties.toml" >&2; exit 1; }
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Upload build artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: Artifacts
-          path: build/libs/
+          name: ready-shulker-${{ steps.mod.outputs.version }}
+          path: build/libs/${{ steps.mod.outputs.version }}/*.jar
+          if-no-files-found: error

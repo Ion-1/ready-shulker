@@ -3,13 +3,11 @@ name: release
 on:
   workflow_dispatch:
     inputs:
-      tag:
-        description: "Release tag, e.g. v1.0.0"
+      preview_only:
+        description: "Preview release notes without publishing"
         required: true
-      changelog:
-        description: "Release changelog"
-        required: true
-        type: string
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -19,53 +17,124 @@ jobs:
     runs-on: ubuntu-24.04
 
     steps:
-      - name: checkout repository
+      - name: Checkout repository
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
-      - name: validate gradle wrapper
+      - name: Validate Gradle wrapper
         uses: gradle/actions/wrapper-validation@v6
 
-      - name: setup jdk
+      - name: Set up JDK
         uses: actions/setup-java@v5
         with:
           java-version: "25"
-          distribution: "microsoft"
+          distribution: microsoft
 
-      - name: make gradle wrapper executable
+      - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
 
-      - name: build
-        run: ./gradlew build
-
-      - name: package release jar
-        id: package
+      - name: Determine version and check tag
+        id: release
+        shell: bash
         run: |
-          MC_VERSION="$(jq -r '.depends.minecraft' src/main/resources/fabric.mod.json | tr -d '~')"
-          echo "minecraft_version=$MC_VERSION" >> "$GITHUB_OUTPUT"
-          mkdir -p release
-          mapfile -t jars < <(find build/libs -maxdepth 1 -name '*.jar' ! -name '*-sources.jar' ! -name '*-dev.jar')
-          if [ "${#jars[@]}" -ne 1 ]; then
-            echo "Expected one release JAR, found ${#jars[@]}" >&2
+          set -euo pipefail
+
+          MOD_VERSION="$(python3 -c '
+          import tomllib
+          from pathlib import Path
+          print(tomllib.loads(
+              Path("stonecutter.properties.toml").read_text()
+          )["mod"]["version"])
+          ')"
+
+          if [[ -z "$MOD_VERSION" ]]; then
+            echo "Could not read mod.version."
             exit 1
           fi
-          cp "${jars[0]}" "release/${{ github.event.repository.name }}-${{ inputs.tag }}+${MC_VERSION}.jar"
 
-      - name: create release
+          TAG="v${MOD_VERSION}"
+
+          existing_tag="$(git ls-remote --tags origin "refs/tags/${TAG}")"
+
+          if [[ -n "$existing_tag" ]]; then
+            echo "Tag ${TAG} already exists. Aborting release."
+            exit 1
+          fi
+
+          echo "mod_version=${MOD_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Generate changelog
+        id: changelog
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+          CHANGELOG_FILE: ${{ runner.temp }}/CHANGELOG.md
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          gh api \
+            --method POST \
+            "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
+            -f tag_name="$TAG" \
+            -f target_commitish="$GITHUB_SHA" \
+            --jq .body > "$CHANGELOG_FILE"
+
+          if [[ ! -s "$CHANGELOG_FILE" ]]; then
+            echo "No changes since the previous release." > "$CHANGELOG_FILE"
+          fi
+
+          echo "file=${CHANGELOG_FILE}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and collect all Stonecutter versions
+        run: ./gradlew --no-daemon buildAndCollect
+
+      - name: Verify collected artifacts
+        env:
+          MOD_VERSION: ${{ steps.release.outputs.mod_version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          shopt -s nullglob
+          jars=("build/libs/${MOD_VERSION}"/*.jar)
+
+          if [[ ${#jars[@]} -eq 0 ]]; then
+            echo "No collected JARs found."
+            exit 1
+          fi
+
+          echo "Collected ${#jars[@]} JAR(s):"
+          printf ' - %s\n' "${jars[@]}"
+
+      - name: Publish all versions to Modrinth
+        if: ${{ !inputs.preview_only }}
+        env:
+          MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+          MODRINTH_PROJECT_ID: ${{ vars.MODRINTH_PROJECT_ID }}
+          CHANGELOG_FILE: ${{ steps.changelog.outputs.file }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          : "${MODRINTH_TOKEN:?Missing MODRINTH_TOKEN secret}"
+          : "${MODRINTH_PROJECT_ID:?Missing MODRINTH_PROJECT_ID variable}"
+
+          export CHANGELOG
+          CHANGELOG="$(cat "$CHANGELOG_FILE")"
+
+          ./gradlew --no-daemon publishMods
+
+      - name: Create GitHub release and version tag
+        if: ${{ !inputs.preview_only }}
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ inputs.tag }}
-          name: ${{ inputs.tag }}
-          body: ${{ inputs.changelog }}
-          files: release/*.jar
-
-      - name: publish to Modrinth
-        uses: cloudnode-pro/modrinth-publish@v2
-        with:
-          token: ${{ secrets.MODRINTH_TOKEN }}
-          project: ${{ vars.MODRINTH_PROJECT_ID }}
-          name: ${{ inputs.tag }}
-          version: ${{ inputs.tag }}
-          changelog: ${{ inputs.changelog }}
-          loaders: fabric
-          game-versions: ${{ steps.package.outputs.minecraft_version }}
-          files: release/${{ github.event.repository.name }}-${{ inputs.tag }}+${{ steps.package.outputs.minecraft_version }}.jar
+          tag_name: ${{ steps.release.outputs.tag }}
+          name: ${{ steps.release.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          body_path: ${{ steps.changelog.outputs.file }}
+          files: |
+            build/libs/${{ steps.release.outputs.mod_version }}/*.jar
+          fail_on_unmatched_files: true
