@@ -73,11 +73,11 @@ jobs:
       - name: Generate changelog
         id: changelog
         env:
-        GH_TOKEN: ${{ github.token }}
-        TAG: ${{ steps.release.outputs.tag }}
-        CHANGELOG_FILE: ${{ runner.temp }}/CHANGELOG.md
-        GENERATED_FILE: ${{ runner.temp }}/generated-notes.md
-        PREPEND_CHANGELOG: ${{ inputs.changelog }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+          CHANGELOG_FILE: ${{ runner.temp }}/CHANGELOG.md
+          GENERATED_FILE: ${{ runner.temp }}/generated-notes.md
+          PREPEND_CHANGELOG: ${{ inputs.changelog }}
         shell: bash
         run: |
           set -euo pipefail
