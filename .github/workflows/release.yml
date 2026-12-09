@@ -15,29 +15,26 @@ on:
         default: ""
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
-  release:
+  prepare:
+    name: Prepare release
     runs-on: ubuntu-24.04
+
+    outputs:
+      mod_version: ${{ steps.release.outputs.mod_version }}
+      tag: ${{ steps.release.outputs.tag }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
-
-      - name: Validate Gradle wrapper
-        uses: gradle/actions/wrapper-validation@v6
-
-      - name: Set up JDK
-        uses: actions/setup-java@v5
-        with:
-          java-version: "25"
-          distribution: microsoft
-
-      - name: Make Gradle wrapper executable
-        run: chmod +x ./gradlew
 
       - name: Determine version and check tag
         id: release
@@ -71,7 +68,6 @@ jobs:
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Generate changelog
-        id: changelog
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.release.outputs.tag }}
@@ -82,7 +78,6 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Generate GitHub release notes
           gh api \
             --method POST \
             "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
@@ -90,7 +85,6 @@ jobs:
             -f target_commitish="$GITHUB_SHA" \
             --jq .body > "$GENERATED_FILE"
 
-          # Prepend custom highlights if provided
           {
             if [[ -n "$PREPEND_CHANGELOG" ]]; then
               printf '%s\n\n' "$PREPEND_CHANGELOG"
@@ -101,19 +95,46 @@ jobs:
             cat "$GENERATED_FILE"
           } > "$CHANGELOG_FILE"
 
-          echo "file=${CHANGELOG_FILE}" >> "$GITHUB_OUTPUT"
-
       - name: Preview release notes
         run: |
           echo "## Release Notes Preview" >> "$GITHUB_STEP_SUMMARY"
-          cat "${{ steps.changelog.outputs.file }}" >> "$GITHUB_STEP_SUMMARY"
+          cat "${{ runner.temp }}/CHANGELOG.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload changelog
+        uses: actions/upload-artifact@v7
+        with:
+          name: changelog
+          path: ${{ runner.temp }}/CHANGELOG.md
+          if-no-files-found: error
+          overwrite: true
+
+  build:
+    name: Build all versions
+    needs: prepare
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@v6
+
+      - name: Set up JDK
+        uses: actions/setup-java@v5
+        with:
+          java-version: "25"
+          distribution: microsoft
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x ./gradlew
 
       - name: Build and collect all Stonecutter versions
         run: ./gradlew --no-daemon buildAndCollect
 
       - name: Verify collected artifacts
         env:
-          MOD_VERSION: ${{ steps.release.outputs.mod_version }}
+          MOD_VERSION: ${{ needs.prepare.outputs.mod_version }}
         shell: bash
         run: |
           set -euo pipefail
@@ -129,12 +150,56 @@ jobs:
           echo "Collected ${#jars[@]} JAR(s):"
           printf ' - %s\n' "${jars[@]}"
 
+      - name: Upload collected artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-jars
+          path: build/libs/${{ needs.prepare.outputs.mod_version }}/*.jar
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  publish_modrinth:
+    name: Publish to Modrinth
+    needs: [prepare, build]
+    if: ${{ !inputs.preview_only }}
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@v6
+
+      - name: Set up JDK
+        uses: actions/setup-java@v5
+        with:
+          java-version: "25"
+          distribution: microsoft
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x ./gradlew
+
+      - name: Download changelog
+        uses: actions/download-artifact@v8
+        with:
+          name: changelog
+          path: ${{ runner.temp }}
+
+      - name: Download collected artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: release-jars
+          path: build/libs/${{ needs.prepare.outputs.mod_version }}
+
       - name: Publish all versions to Modrinth
-        if: ${{ !inputs.preview_only }}
         env:
           MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
           MODRINTH_PROJECT_ID: ${{ vars.MODRINTH_PROJECT_ID }}
-          CHANGELOG_FILE: ${{ steps.changelog.outputs.file }}
+          CHANGELOG_FILE: ${{ runner.temp }}/CHANGELOG.md
         shell: bash
         run: |
           set -euo pipefail
@@ -147,14 +212,35 @@ jobs:
 
           ./gradlew --no-daemon publishMods
 
+  publish_github:
+    name: Publish GitHub release
+    needs: [prepare, build]
+    if: ${{ !inputs.preview_only }}
+    runs-on: ubuntu-24.04
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download changelog
+        uses: actions/download-artifact@v8
+        with:
+          name: changelog
+          path: ${{ runner.temp }}
+
+      - name: Download collected artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: release-jars
+          path: build/libs/${{ needs.prepare.outputs.mod_version }}
+
       - name: Create GitHub release and version tag
-        if: ${{ !inputs.preview_only }}
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ steps.release.outputs.tag }}
-          name: ${{ steps.release.outputs.tag }}
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          name: ${{ needs.prepare.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          body_path: ${{ steps.changelog.outputs.file }}
+          body_path: ${{ runner.temp }}/CHANGELOG.md
           files: |
-            build/libs/${{ steps.release.outputs.mod_version }}/*.jar
+            build/libs/${{ needs.prepare.outputs.mod_version }}/*.jar
           fail_on_unmatched_files: true
