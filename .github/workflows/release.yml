@@ -8,6 +8,11 @@ on:
         required: true
         type: boolean
         default: true
+      changelog:
+        description: "Prepend generated changelog"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: write
@@ -68,23 +73,33 @@ jobs:
       - name: Generate changelog
         id: changelog
         env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.release.outputs.tag }}
-          CHANGELOG_FILE: ${{ runner.temp }}/CHANGELOG.md
+        GH_TOKEN: ${{ github.token }}
+        TAG: ${{ steps.release.outputs.tag }}
+        CHANGELOG_FILE: ${{ runner.temp }}/CHANGELOG.md
+        GENERATED_FILE: ${{ runner.temp }}/generated-notes.md
+        PREPEND_CHANGELOG: ${{ inputs.changelog }}
         shell: bash
         run: |
           set -euo pipefail
 
+          # Generate GitHub release notes
           gh api \
             --method POST \
             "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
             -f tag_name="$TAG" \
             -f target_commitish="$GITHUB_SHA" \
-            --jq .body > "$CHANGELOG_FILE"
+            --jq .body > "$GENERATED_FILE"
 
-          if [[ ! -s "$CHANGELOG_FILE" ]]; then
-            echo "No changes since the previous release." > "$CHANGELOG_FILE"
-          fi
+          # Prepend custom highlights if provided
+          {
+            if [[ -n "$PREPEND_CHANGELOG" ]]; then
+              printf '%s\n\n' "$PREPEND_CHANGELOG"
+              echo "---"
+              echo
+            fi
+
+            cat "$GENERATED_FILE"
+          } > "$CHANGELOG_FILE"
 
           echo "file=${CHANGELOG_FILE}" >> "$GITHUB_OUTPUT"
 
