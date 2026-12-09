@@ -88,6 +88,11 @@ jobs:
 
           echo "file=${CHANGELOG_FILE}" >> "$GITHUB_OUTPUT"
 
+      - name: Preview release notes
+        run: |
+          echo "## Release Notes Preview" >> "$GITHUB_STEP_SUMMARY"
+          cat "${{ steps.changelog.outputs.file }}" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Build and collect all Stonecutter versions
         run: ./gradlew --no-daemon buildAndCollect
 
